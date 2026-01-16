@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Text World Prototype</title>
+<style>
+  body {
+    background: black;
+    color: white;
+    font-family: monospace;
+    margin: 0;
+    padding: 20px;
+  }
+
+  #container {
+    display: grid;
+    grid-template-rows: 1fr auto auto auto;
+    height: calc(100vh - 40px);
+  }
+
+  #description {
+    white-space: pre-wrap;
+    overflow-y: auto;
+  }
+
+  button {
+    margin: 4px;
+    background: #222;
+    color: white;
+    border: 1px solid #555;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+
+  button:hover { background: #444; }
+
+  #status {
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid #444;
+    padding-top: 8px;
+    font-size: 0.9em;
+  }
+</style>
+</head>
+<body>
+
+<div id="container">
+  <div id="description"></div>
+  <div id="movement"></div>
+  <div id="actions"></div>
+  <div id="status"></div>
+</div>
+
+<script>
+/* =========================
+   CONSTANTS
+========================= */
+
+const WORLD_SIZE = 8;
+const MAX_THIRST = 50;
+const BAG_CAPACITY = 3;
+
+/* =========================
+   PLAYER
+========================= */
+
+const player = {
+  x: 3,
+  y: 3,
+  thirst: MAX_THIRST,
+  bag: [],
+  held: null,
+  mode: "world" // world | bag
+};
+
+/* =========================
+   ITEM DEFINITIONS
+========================= */
+
+const ITEM_DEFS = {
+  bottle: {
+    name: "Water Bottle",
+    use(cell) {
+      const spring = cell.features.find(f => f.type === "spring" && !f.collapsed);
+      if (spring) {
+        spring.collapsed = true;
+        player.thirst = MAX_THIRST;
+        return "You fill the bottle and drink deeply.";
+      }
+      return "The bottle is empty.";
+    }
+  },
+
+  binoculars: {
+    name: "Binoculars",
+    use() {
+      const hints = [];
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          if (dx === 0 && dy === 0) continue;
+          const cell = world[`${player.x + dx},${player.y + dy}`];
+          if (cell && (cell.items.length || cell.features.length)) {
+            hints.push("Something catches your eye in the distance.");
+            return hints[0];
+          }
+        }
+      }
+      return "You see nothing of interest nearby.";
+    }
+  }
+};
+
+/* =========================
+   FEATURE FACTORY
+========================= */
+
+function createSpring() {
+  return {
+    type: "spring",
+    collapsed: false,
+    description() {
+      return this.collapsed
+        ? "A dry stone basin."
+        : "A stone basin filled with clear water.";
+    }
+  };
+}
+
+/* =========================
+   WORLD
+========================= */
+
+const world = {
+  "3,3": { base: "Flat, empty ground.", features: [], items: [] },
+  "2,3": { base: "The ground darkens.", features: [createSpring()], items: [] },
+  "5,5": { base: "Something sticks out of the soil.", features: [], items: [{ id: "bottle", inspected: false }] },
+  "1,6": { base: "A glint catches your attention.", features: [], items: [{ id: "binoculars", inspected: false }] }
+};
+
+/* =========================
+   HELPERS
+========================= */
+
+function cellAt(x, y) {
+  return world[`${x},${y}`] ?? { base: "Nothing of note.", features: [], items: [] };
+}
+
+function currentCell() {
+  return cellAt(player.x, player.y);
+}
+
+/* =========================
+   RENDER
+========================= */
+
+function render() {
+  const desc = document.getElementById("description");
+  const actions = document.getElementById("actions");
+  const movement = document.getElementById("movement");
+
+  desc.innerText = "";
+  actions.innerHTML = "";
+  movement.innerHTML = "";
+
+  if (player.mode === "bag") {
+    desc.innerText = "Bag contents:\n";
+    if (player.bag.length === 0) {
+      desc.innerText += "\n(Empty)";
+    } else {
+      player.bag.forEach((i, idx) => {
+        desc.innerText += `\n${idx + 1}. ${ITEM_DEFS[i.id].name}`;
+        const b = document.createElement("button");
+        b.innerText = `Hold ${ITEM_DEFS[i.id].name}`;
+        b.onclick = () => {
+          player.held = i;
+          player.bag.splice(idx, 1);
+          player.mode = "world";
+          render();
+        };
+        actions.appendChild(b);
+      });
+    }
+    return;
+  }
+
+  const cell = currentCell();
+  desc.innerText = cell.base;
+
+  cell.features.forEach(f => desc.innerText += "\n\n" + f.description());
+
+  if (cell.items.length) {
+    desc.innerText += "\n\nSomething is here.";
+  }
+
+  addMoveButton("↑", () => move(0, -1));
+  addMoveButton("←", () => move(-1, 0));
+  addMoveButton("→", () => move(1, 0));
+  addMoveButton("↓", () => move(0, 1));
+
+  if (cell.items[0] && !cell.items[0].inspected)
+    addAction("Inspect (I)", inspect);
+
+  if (cell.items[0]?.inspected)
+    addAction("Pick up (P)", pickup);
+
+  if (player.held)
+    addAction("Use held (U)", useHeld);
+
+  if (player.held)
+    addAction("Drop (D)", dropHeld);
+
+  addAction("Open bag (O)", () => { player.mode = "bag"; render(); });
+
+  renderStatus();
+}
+
+function addMoveButton(label, fn) {
+  const b = document.createElement("button");
+  b.innerText = label;
+  b.onclick = fn;
+  document.getElementById("movement").appendChild(b);
+}
+
+function addAction(label, fn) {
+  const b = document.createElement("button");
+  b.innerText = label;
+  b.onclick = fn;
+  document.getElementById("actions").appendChild(b);
+}
+
+function renderStatus() {
+  document.getElementById("status").innerHTML =
+    `<div>Thirst: ${player.thirst} | Holding: ${player.held ? ITEM_DEFS[player.held.id].name : "Nothing"}</div>
+     <div>(${player.x}, ${player.y})</div>`;
+}
+
+/* =========================
+   ACTIONS
+========================= */
+
+function move(dx, dy) {
+  const nx = player.x + dx, ny = player.y + dy;
+  if (nx < 0 || ny < 0 || nx >= WORLD_SIZE || ny >= WORLD_SIZE) return;
+  player.x = nx; player.y = ny; player.thirst--;
+  render();
+}
+
+function inspect() {
+  currentCell().items[0].inspected = true;
+  render();
+}
+
+function pickup() {
+  if (player.bag.length >= BAG_CAPACITY) return;
+  player.bag.push(currentCell().items.shift());
+  render();
+}
+
+function dropHeld() {
+  currentCell().items.push(player.held);
+  player.held = null;
+  render();
+}
+
+function useHeld() {
+  const item = player.held;
+  if (!item) return;
+  const msg = ITEM_DEFS[item.id]?.use(currentCell());
+  if (msg) alert(msg);
+  render();
+}
+
+/* =========================
+   INPUT
+========================= */
+
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowUp") move(0, -1);
+  if (e.key === "ArrowDown") move(0, 1);
+  if (e.key === "ArrowLeft") move(-1, 0);
+  if (e.key === "ArrowRight") move(1, 0);
+
+  if (e.key.toLowerCase() === "o") { player.mode = player.mode === "bag" ? "world" : "bag"; render(); }
+  if (e.key.toLowerCase() === "i") inspect();
+  if (e.key.toLowerCase() === "p") pickup();
+  if (e.key.toLowerCase() === "d") dropHeld();
+  if (e.key.toLowerCase() === "u") useHeld();
+});
+
+/* =========================
+   START
+========================= */
+
+render();
+</script>
+</body>
+</html>
